@@ -76,9 +76,40 @@ jobs:
           workspaces: android
       - name: Install cargo-apk
         run: cargo install cargo-apk --locked
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/remoterust-release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            keystore_password="$ANDROID_KEYSTORE_PASSWORD"
+          elif [ -z "$ANDROID_KEYSTORE_BASE64" ] && [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            keystore_password="$(openssl rand -hex 32)"
+            keytool -genkeypair -noprompt \
+              -keystore "$keystore" \
+              -storepass "$keystore_password" \
+              -keypass "$keystore_password" \
+              -alias remoterust \
+              -dname "CN=RemoteRust Temporary Release" \
+              -keyalg RSA -keysize 2048 -validity 10000
+            echo "::warning::Using a temporary signing key; this APK cannot be upgraded in place by future builds."
+          else
+            echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD, or leave both unset."
+            exit 1
+          fi
+          test -s "$keystore"
+          chmod 600 "$keystore"
+          {
+            echo "CARGO_APK_RELEASE_KEYSTORE=$keystore"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$keystore_password"
+          } >> "$GITHUB_ENV"
       - name: Build the APK
         working-directory: android
         run: |
+          set -euo pipefail
           cargo apk build --release
           mkdir -p ../dist
           cp target/release/apk/RemoteRust.apk "../dist/RemoteRust-$(grep -m1 '^version' ../Cargo.toml | cut -d'"' -f2)-android.apk"
