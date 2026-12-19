@@ -4,7 +4,7 @@
 use remoterust::eframe;
 
 #[no_mangle]
-fn android_main(app: eframe::winit::platform::android::activity::AndroidApp) {
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
     // The app keeps its encrypted vault in its own private folder.
     if let Some(dir) = app.internal_data_path() {
         std::env::set_var("RR_DATA_DIR", dir.join("data"));
