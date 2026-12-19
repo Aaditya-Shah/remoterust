@@ -79,9 +79,9 @@ jobs:
       - name: Build the APK
         working-directory: android
         run: |
-          cargo apk build --release
+          cargo apk build
           mkdir -p ../dist
-          cp target/release/apk/RemoteRust.apk "../dist/RemoteRust-$(grep -m1 '^version' ../Cargo.toml | cut -d'"' -f2)-android.apk"
+          cp target/debug/apk/RemoteRust.apk "../dist/RemoteRust-$(grep -m1 '^version' ../Cargo.toml | cut -d'"' -f2)-android.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: RemoteRust-android
