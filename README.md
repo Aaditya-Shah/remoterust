@@ -78,7 +78,7 @@ All screenshots and videos use made-up devices and addresses.
 | ![Share this PC](docs/screenshots/share.png) | ![Connect by ID](docs/screenshots/connect-id.png) |
 | ![Keyboard and mouse sharing](docs/screenshots/kvm.png) | ![Phone layout](docs/screenshots/phone.png) |
 
-Launch videos (sound effects, music, voice and a 30-second cut) are attached to each release.
+Watch the [30-second launch video](docs/media/RemoteRust-launch-30s.mp4). It is also attached to each release.
 
 ## Install and start
 

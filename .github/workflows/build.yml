@@ -1,5 +1,5 @@
-# Builds RemoteRust for macOS (one .dmg for Intel and Apple-silicon Macs) and Android (APK).
-# Windows and Linux packages are built by scripts/package.sh.
+# Builds RemoteRust for Windows, Linux (x64 and arm64), macOS (one .dmg for Intel and
+# Apple-silicon Macs) and Android (APK). Pushing a tag like v0.7.0 publishes them all as a release.
 name: build
 
 on:
@@ -31,19 +31,43 @@ jobs:
           name: RemoteRust-macos
           path: dist/*.dmg
 
+  windows-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Tools (MinGW for Windows, zig for Linux builds that run on older systems)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nasm zip
+          pip install --quiet ziglang
+          cargo install cargo-zigbuild --locked
+      - name: Build and package
+        run: OUT="$PWD/dist" WIN_TARGET_DIR="$PWD/target-win" LIN_TARGET_DIR="$PWD/target-lin" bash scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RemoteRust-windows-linux
+          path: dist/*
+
   android:
     runs-on: ubuntu-latest
-    env:
-      NDK_VERSION: 27.2.12479018
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Android SDK pieces
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+      - name: Android SDK pieces (the runner has the SDK and NDK already)
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -55,8 +79,6 @@ jobs:
       - name: Build the APK
         working-directory: android
         run: |
-          export ANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}"
-          export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
           cargo apk build --release
           mkdir -p ../dist
           cp target/release/apk/RemoteRust.apk "../dist/RemoteRust-$(grep -m1 '^version' ../Cargo.toml | cut -d'"' -f2)-android.apk"
@@ -67,12 +89,21 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, android]
+    needs: [windows-linux, macos, android]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
+      - name: Collect the files
+        run: |
+          mkdir -p files
+          find out -type f -exec cp {} files/ \;
+          cp docs/media/*.mp4 files/ 2>/dev/null || true
+          ls -la files
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/**/*
+          name: RemoteRust ${{ github.ref_name }}
+          body_path: docs/release-notes.md
+          files: files/*
