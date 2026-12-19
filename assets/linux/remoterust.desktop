@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RemoteRust
+GenericName=Remote desktop and SSH
+Comment=Every device you own, one click away: remote desktop, SSH, files and tunnels
+Exec=remoterust
+Icon=remoterust
+Terminal=false
+Categories=Network;RemoteAccess;System;
+Keywords=rdp;ssh;remote;desktop;sftp;tailscale;
+StartupWMClass=remoterust

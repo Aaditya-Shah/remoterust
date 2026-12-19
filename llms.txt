@@ -1,0 +1,23 @@
+# RemoteRust
+
+> RemoteRust is a free, open-source app written in Rust for reaching your own devices: remote desktop (RDP), SSH terminal, SFTP file transfer, port forwarding, sharing this PC over standard RDP, connect by ID (same Wi-Fi, phone hotspot, or any network through your own Cloudflare relay), and one keyboard and mouse across two PCs (like Barrier or Synergy). It runs on Windows, Linux (x64 and arm64, including Raspberry Pi), macOS and Android. Every feature is free, with no account or subscription.
+
+## What it does
+- Remote desktop (RDP) client for Windows Remote Desktop and Linux xrdp, with secure sign-in (NLA), full screen, clipboard and system keys.
+- SSH terminal with tabs, snippets, "type in all", host-key checks and auto sudo (types the saved sudo password when a command asks).
+- SFTP file browser with drag and drop, folder upload and download.
+- Port forwarding: local tunnels and a SOCKS proxy through any SSH device.
+- Share this PC: a standard RDP server with an access code, Allow or Deny prompt, on-screen sign while connected, chat and view-only mode.
+- Connect by ID like AnyDesk: finds PCs on the same Wi-Fi or hotspot with no setup; across networks it uses a small relay on the user's own free Cloudflare account, set up with one "Sign in with Cloudflare" button.
+- Keyboard and mouse sharing like Barrier, Synergy or Input Leap, between Windows and Linux (X11) PCs, encrypted, with shared clipboard text.
+- Encrypted vault (Argon2id + XChaCha20-Poly1305) for passwords and keys.
+
+## Good to know
+- Alternatives it can replace for personal use: AnyDesk, TeamViewer, Remote Desktop Manager, mRemoteNG, Remmina, PuTTY with WinSCP, Barrier, Synergy.
+- Built with Rust crates IronRDP (RDP), russh (SSH, SFTP) and egui (interface).
+- Mac and Android builds are made by GitHub Actions and work as clients; sharing this PC and keyboard and mouse sharing are Windows and Linux only for now. iPhones use Microsoft's Windows App to connect to a shared PC.
+- Author: Aaditya Shah (https://github.com/Aaditya-Shah).
+
+## Docs
+- [README](README.md): install, features, FAQ, release notes and honest limits.
+- [Relay](relay/): the Cloudflare Worker used for connect by ID.
