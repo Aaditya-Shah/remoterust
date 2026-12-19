@@ -190,3 +190,32 @@ pub fn apply(ctx: &egui::Context, dark: bool, scale: f32) {
     ctx.set_global_style(style);
     ctx.set_zoom_factor(scale.clamp(0.75, 2.0));
 }
+
+/// Phones: bigger text and finger-sized controls (about 44 points tall, as phone guidelines ask).
+pub fn phone_sizes(ctx: &egui::Context) {
+    let mut style = (*ctx.global_style()).clone();
+    style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    style.spacing.button_padding = egui::vec2(16.0, 11.0);
+    style.spacing.interact_size = egui::vec2(44.0, 44.0);
+    style.spacing.icon_width = 22.0;
+    style.spacing.icon_width_inner = 12.0;
+    style.spacing.icon_spacing = 10.0;
+    style.spacing.combo_height = 320.0;
+    style.spacing.scroll.bar_width = 4.0;
+    style.spacing.scroll.floating = true;
+    style.spacing.menu_margin = Margin::same(10);
+    style.text_styles = [
+        (TextStyle::Small, FontId::proportional(12.5)),
+        (TextStyle::Body, FontId::proportional(15.5)),
+        (TextStyle::Button, FontId::proportional(15.0)),
+        (TextStyle::Heading, semi(22.0)),
+        (TextStyle::Monospace, FontId::monospace(13.5)),
+    ]
+    .into();
+    let mut visuals = ctx.global_style().visuals.clone();
+    visuals.handle_shape = egui::style::HandleShape::Circle;
+    style.visuals = visuals;
+    // A finger drags a list; it doesn't select text in it.
+    style.interaction.selectable_labels = false;
+    ctx.set_global_style(style);
+}

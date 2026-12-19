@@ -17,6 +17,8 @@ remoterust = { path = ".." }
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }
 # The same winit eframe uses, for the AndroidApp handle.
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+# Opens web links in the phone's browser.
+jni = "0.21"
 
 [package.metadata.android]
 package = "app.remoterust"

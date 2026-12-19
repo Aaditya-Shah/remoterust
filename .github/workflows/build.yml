@@ -118,6 +118,49 @@ jobs:
           name: RemoteRust-android
           path: dist/*.apk
 
+  # Runs the APK on an Android emulator and saves phone screenshots and a recording to the
+  # "phone-test" branch, so every build is checked on a real Android screen.
+  phone-test:
+    needs: [android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: RemoteRust-android
+          path: apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on an emulator and take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/phone-test.sh "$(ls apk/*.apk | head -1)" phone-shots
+      - name: Save the screenshots to the phone-test branch
+        if: always()
+        run: |
+          set -e
+          [ -d phone-shots ] || exit 0
+          cp -r phone-shots "$RUNNER_TEMP/shots"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan phone-test
+          git rm -rfq .
+          rm -rf ./*
+          cp -r "$RUNNER_TEMP/shots/." .
+          git add -A
+          git commit -qm "Phone screenshots from ${GITHUB_SHA::7}"
+          git push -f origin phone-test
+
   release:
     if: ${{ always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     needs: [windows-linux, macos, android]

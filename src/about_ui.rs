@@ -57,9 +57,14 @@ impl RemoteRust {
                 ui.vertical(|ui| {
                     ui.add_space(6.0);
                     ui.label(RichText::new("RemoteRust").font(theme::semi(28.0)));
-                    ui.label(RichText::new(format!("Version {} · written in Rust · every feature free", env!("CARGO_PKG_VERSION"))).color(p.sub));
+                    ui.label(RichText::new(format!("Version {} · written in Rust · free", env!("CARGO_PKG_VERSION"))).color(p.sub));
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
+                    let phone = phone_layout(ui.ctx());
+                    if phone && primary_button(ui, &format!("{}  Show the welcome", icons::SPARKLE)).clicked() {
+                        self.phone_welcome = true;
+                    }
+                    // The demo and tour are made for a big screen.
+                    if !phone { ui.horizontal(|ui| {
                         if primary_button(ui, &format!("{}  Watch the demo", icons::PLAY)).clicked() {
                             if self.share.is_some() {
                                 self.toast("Stop sharing first, then watch the demo", WARN);
@@ -70,7 +75,7 @@ impl RemoteRust {
                         if soft_button(ui, &format!("{}  Show the tour", icons::SPARKLE)).clicked() {
                             self.tour = Some(Tour { step: 0, since: ui.input(|i| i.time) });
                         }
-                    });
+                    }); }
                 });
             });
             ui.add_space(16.0);

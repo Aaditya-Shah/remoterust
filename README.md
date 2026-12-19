@@ -35,7 +35,7 @@ Get the latest files from the [Releases page](../../releases/latest).
 | Linux x64 | `RemoteRust-<version>-linux-x64.tar.gz` | Ubuntu 20.04+, Debian 11+, Fedora, Arch, Kali |
 | Linux arm64 / Raspberry Pi 4 and 5 | `RemoteRust-<version>-linux-arm64.tar.gz` | 64-bit Raspberry Pi OS and other ARM boards |
 | macOS 11+ (Intel and Apple silicon) | `RemoteRust-<version>-macos.dmg` | Built by GitHub Actions; right-click > Open the first time |
-| Android 8+ | `RemoteRust-<version>-android.apk` | Built by GitHub Actions; phone layout |
+| Android 8+ | `RemoteRust-<version>-android.apk` | Built by GitHub Actions; made for phones (touch remote desktop, terminal keys row) |
 | iPhone and iPad | Use Microsoft's Windows App | Connects to a PC shared with RemoteRust |
 
 ## Features
@@ -196,7 +196,6 @@ Good to know: the free plan has daily limits that suit personal use. A connectio
 - **Sign in with Cloudflare** couldn't be tried from here (no Cloudflare account in my test setup). It runs Cloudflare's own `wrangler` tool for you; if anything fails, the dialog shows what it printed and the manual steps still work.
 - **Same Wi-Fi** finding uses a broadcast on UDP port 47231. Some guest or office Wi-Fi blocks devices from seeing each other; then type the PC's address instead, or use the relay. Windows Firewall asks the first time; allow it on private networks.
 - Bluetooth isn't offered: it's far too slow for a remote desktop picture.
-- Mac and Android aren't built yet; they're next.
 - **Keyboard & mouse**: tested end to end here between two Linux screens (crossing, moving, typing, Scroll Lock coming back and letting go of held keys). The Windows side was compiled but not run on a real Windows PC from here. It needs both PCs on RemoteRust 0.7; Linux needs X11, not Wayland. Windows doesn't let any app press Ctrl+Alt+Del or use admin prompts or the lock screen on the other PC, and keys don't reach programs running as administrator there unless RemoteRust also runs as administrator. Only one PC's keyboard and mouse at a time, two PCs per link (not a chain of three or more yet). Copy and paste carries text, not files or pictures.
 - On the "N" editions of Windows, install Microsoft's Media Feature Pack first (the app uses Windows' built-in video decoder for fast remote desktop).
 

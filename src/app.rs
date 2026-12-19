@@ -39,6 +39,8 @@ mod about_ui;
 mod showcase;
 #[path = "kvm_ui.rs"]
 mod kvm_ui;
+#[path = "phone_ui.rs"]
+mod phone_ui;
 use share_ui::ShareState;
 
 #[derive(Clone, PartialEq)]
@@ -251,6 +253,7 @@ struct KeyImport {
     error: Option<String>,
 }
 
+#[derive(Clone)]
 enum Action {
     ClearPreview(Uuid),
     OpenSsh(Uuid),
@@ -311,6 +314,15 @@ pub struct RemoteRust {
     change_pw: Option<(String, String, Option<String>)>,
     logo: Option<egui::TextureHandle>,
     applied_theme: Option<(bool, f32)>,
+    /// The phone sizes (bigger touch targets) are applied.
+    applied_phone: Option<bool>,
+    /// Phones: the on-screen keyboard is wanted for the open terminal or desktop.
+    soft_kb: bool,
+    /// Phones: Ctrl or Alt from the extra keys row applies to the next key typed.
+    sticky_ctrl: bool,
+    sticky_alt: bool,
+    /// Phones: the short welcome shows on first start (instead of the desktop demo).
+    phone_welcome: bool,
     shot: Option<(PathBuf, u32)>,
     shot_image: Arc<parking_lot::Mutex<Option<Arc<egui::ColorImage>>>>,
     shot_started: Option<Instant>,
@@ -409,6 +421,11 @@ impl RemoteRust {
             change_pw: None,
             logo,
             applied_theme: None,
+            applied_phone: None,
+            soft_kb: false,
+            sticky_ctrl: false,
+            sticky_alt: false,
+            phone_welcome: false,
             shot,
             shot_image: Default::default(),
             shot_started: None,
@@ -451,6 +468,11 @@ impl RemoteRust {
                     }
                     "settings" => app.view = View::Settings,
                     "about" => app.view = View::About,
+                    "welcome" => app.phone_welcome = true,
+                    "connect-id-phone" => app.connect_id = Some(ConnectById::new("", "", "", None)),
+                    "new-device" => {
+                        app.editor = Some(Editor { device: Device::default(), is_new: true, show_pw: false, tab: EditorTab::Basics });
+                    }
                     "showcase" => app.start_showcase(&cc.egui_ctx),
                     v if v.starts_with("tour") => {
                         let step = v.trim_start_matches("tour").trim_start_matches('-').parse().unwrap_or(0);
@@ -1392,6 +1414,9 @@ pub(crate) fn open_browser(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
+    if crate::platform::open_url(url) {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1655,8 +1680,29 @@ pub(crate) fn marked(ctx: &egui::Context, key: &str) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("rr-mark", key))))
 }
 
+/// A page title with its buttons: on one line on a computer, buttons under the title on phones.
+fn page_header(ui: &mut Ui, title: &str, buttons: impl FnOnce(&mut Ui)) {
+    if phone_layout(ui.ctx()) {
+        ui.label(RichText::new(title).font(theme::semi(28.0)));
+        ui.horizontal_wrapped(buttons);
+        ui.add_space(4.0);
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).font(theme::semi(24.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), buttons);
+        });
+    }
+}
+
 /// A label column of fixed width, left-aligned, then the controls.
 fn field_row(ui: &mut Ui, p: &Palette, label: &str, add: impl FnOnce(&mut Ui)) {
+    if ui.available_width() < 480.0 {
+        // Narrow (phones): the label above, the controls on their own full-width line.
+        ui.add_space(2.0);
+        ui.label(RichText::new(label).size(13.0).color(p.sub));
+        ui.horizontal_wrapped(add);
+        return;
+    }
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(158.0, 26.0), Sense::hover());
         let g = ui.painter().layout(label.to_string(), egui::FontId::proportional(13.5), p.sub, 154.0);
@@ -1736,6 +1782,16 @@ impl eframe::App for RemoteRust {
         if self.applied_theme != Some((dark, self.db.settings.ui_scale)) {
             theme::apply(&ctx, dark, self.db.settings.ui_scale);
             self.applied_theme = Some((dark, self.db.settings.ui_scale));
+            self.applied_phone = None;
+        }
+        let phone = phone_layout(&ctx);
+        if self.applied_phone != Some(phone) {
+            if phone {
+                theme::phone_sizes(&ctx);
+            } else if self.applied_phone.is_some() {
+                theme::apply(&ctx, dark, self.db.settings.ui_scale);
+            }
+            self.applied_phone = Some(phone);
         }
         self.frame_no += 1;
 
@@ -1768,8 +1824,17 @@ impl eframe::App for RemoteRust {
             }
         }
 
+        if phone && !self.db.settings.tour_done && !self.demo && self.share.is_none() {
+            // Phones get a short welcome instead of the desktop demo and tour.
+            self.phone_welcome = true;
+            self.db.settings.tour_done = true;
+            self.mark_dirty();
+        }
         if self.showcase.is_none() && !self.db.settings.tour_done && !self.demo && self.share.is_none() {
             self.start_showcase(&ctx);
+        }
+        if phone {
+            self.phone_back_key(&ctx);
         }
         self.showcase_tick(&ctx);
         self.save_found_ports();
@@ -1794,7 +1859,36 @@ impl eframe::App for RemoteRust {
         let p = self.pal();
         let in_fullscreen_session = self.fullscreen && self.active.is_some();
 
-        if !in_fullscreen_session {
+        if phone {
+            // Keep clear of the status bar, the navigation bar and the on-screen keyboard.
+            let [l, t, r, b] = self.covered_points(&ctx);
+            let fill = if self.active.is_some() { Color32::BLACK } else { p.sidebar };
+            if t > 0.5 {
+                egui::Panel::top("safe-top").exact_size(t).frame(Frame::new().fill(fill)).show_separator_line(false).show(ui, |_| {});
+            }
+            if b > 0.5 {
+                egui::Panel::bottom("safe-bottom").exact_size(b).frame(Frame::new().fill(fill)).show_separator_line(false).show(ui, |_| {});
+            }
+            if l > 0.5 {
+                egui::Panel::left("safe-left").exact_size(l).frame(Frame::new().fill(fill)).show_separator_line(false).show(ui, |_| {});
+            }
+            if r > 0.5 {
+                egui::Panel::right("safe-right").exact_size(r).frame(Frame::new().fill(fill)).show_separator_line(false).show(ui, |_| {});
+            }
+            if self.phone_welcome {
+                egui::CentralPanel::default().frame(Frame::new().fill(p.window).inner_margin(Margin::symmetric(22, 18))).show(ui, |ui| self.ui_phone_welcome(ui, &mut actions));
+                self.ui_editor(&ctx);
+                self.ui_connect_id(&ctx);
+                self.ui_toasts(&ctx);
+                self.apply(actions, &ctx);
+                self.take_screenshot(&ctx);
+                return;
+            }
+            if self.active.is_none() {
+                self.ui_share_banner(ui);
+                self.ui_kvm_banner(ui);
+            }
+        } else if !in_fullscreen_session {
             egui::Panel::top("tabs")
                 .exact_size(46.0)
                 .frame(Frame::new().fill(p.sidebar).inner_margin(Margin { left: 12, right: 12, top: 7, bottom: 0 }))
@@ -1939,10 +2033,15 @@ impl RemoteRust {
                 });
                 card_frame(&p).inner_margin(Margin::same(20)).show(ui, |ui| match &mut self.phase {
                     Phase::Setup { pw, pw2, use_pw, this_pc, error } => {
+                        let phone = cfg!(target_os = "android") || std::env::var_os("RR_PHONE").is_some();
                         ui.label(RichText::new("Set up your vault").font(theme::semi(16.0)));
                         ui.label(
-                            RichText::new("Passwords and keys you save are encrypted on this PC. Choose how the vault unlocks.")
-                                .color(p.sub),
+                            RichText::new(if phone {
+                                "Passwords and keys you save stay on this phone, encrypted, in RemoteRust's private storage."
+                            } else {
+                                "Passwords and keys you save are encrypted on this PC. Choose how the vault unlocks."
+                            })
+                            .color(p.sub),
                         );
                         ui.add_space(8.0);
                         if Vault::os_protection_available() {
@@ -1950,7 +2049,15 @@ impl RemoteRust {
                         }
                         check(ui, use_pw, "Also protect it with a master password");
                         if !Vault::os_protection_available() && !*use_pw {
-                            ui.label(RichText::new("Without a password, anyone using this computer account can read the vault.").color(WARN).size(12.0));
+                            ui.label(
+                                RichText::new(if phone {
+                                    "Without a password, only Android's app storage protects the vault."
+                                } else {
+                                    "Without a password, anyone using this computer account can read the vault."
+                                })
+                                .color(WARN)
+                                .size(12.0),
+                            );
                         }
                         if *use_pw {
                             ui.add(egui::TextEdit::singleline(pw).password(true).hint_text("Master password").desired_width(f32::INFINITY));
@@ -1961,7 +2068,8 @@ impl RemoteRust {
                             ui.colored_label(BAD, e.as_str());
                         }
                         ui.add_space(8.0);
-                        if primary_button(ui, "Create vault").clicked() {
+                        let create = if phone { phone_ui::big_button(ui, "Create vault", true) } else { primary_button(ui, "Create vault") };
+                        if create.clicked() {
                             if *use_pw && pw.len() < 6 {
                                 *error = Some("Use at least 6 characters.".into());
                             } else if *use_pw && pw != pw2 {
@@ -2005,7 +2113,9 @@ impl RemoteRust {
                                 ui.colored_label(BAD, e.as_str());
                             }
                             ui.add_space(6.0);
-                            if primary_button(ui, "Unlock").clicked() || enter {
+                            let phone = cfg!(target_os = "android") || std::env::var_os("RR_PHONE").is_some();
+                            let unlock = if phone { phone_ui::big_button(ui, "Unlock", true) } else { primary_button(ui, "Unlock") };
+                            if unlock.clicked() || enter {
                                 match Vault::open_with_password(&vault_path, pw) {
                                     Ok(r) => unlocked = Some(r),
                                     Err(_) => *error = Some("That password didn't work.".into()),
@@ -2275,26 +2385,18 @@ impl RemoteRust {
             _ => String::new(),
         };
         if phone_layout(ui.ctx()) {
-            // Phones: title and New on one row, search on the next (Connect by ID is on the bottom bar).
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&title).font(theme::semi(22.0)).color(p.text));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary_button(ui, &format!("{}  New", icons::PLUS)).clicked() {
-                        let mut d = Device::default();
-                        if let View::Group(g) = &self.view {
-                            d.group = g.clone();
-                        }
-                        actions.push(Action::NewDevice(Some(d)));
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(format!("{}   Search name, IP, tag", icons::SEARCH))
-                    .desired_width(f32::INFINITY)
-                    .margin(Margin::symmetric(10, 8)),
-            );
+            // Phones: a big title, then search. New is the round button at the bottom right,
+            // Connect by ID is on the bottom bar.
+            ui.label(RichText::new(&title).font(theme::semi(28.0)).color(p.text));
+            ui.add_space(2.0);
+            if self.db.devices.len() > 3 || !self.search.is_empty() {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text(format!("{}   Search", icons::SEARCH))
+                        .desired_width(f32::INFINITY)
+                        .margin(Margin::symmetric(14, 12)),
+                );
+            }
         } else {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&title).font(theme::semi(24.0)).color(p.text));
@@ -2326,7 +2428,7 @@ impl RemoteRust {
             });
         });
         }
-        ui.add_space(14.0);
+        ui.add_space(if phone_layout(ui.ctx()) { 8.0 } else { 14.0 });
 
         let mut list: Vec<&Device> = self
             .db
@@ -2346,6 +2448,9 @@ impl RemoteRust {
         }
 
         if list.is_empty() {
+            if phone_layout(ui.ctx()) {
+                self.ui_phone_open_sessions(ui);
+            }
             ui.add_space(60.0);
             ui.vertical_centered(|ui| {
                 if self.db.devices.is_empty() {
@@ -2371,6 +2476,23 @@ impl RemoteRust {
 
         let reach: Vec<(Uuid, Reach)> = list.iter().map(|d| (d.id, self.reach(&d.id))).collect();
         let list: Vec<Device> = list.into_iter().cloned().collect();
+        if phone_layout(ui.ctx()) {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                self.ui_phone_open_sessions(ui);
+                if !self.tabs.is_empty() {
+                    section_label(ui, &p, "Devices");
+                }
+                for d in &list {
+                    let r = reach.iter().find(|(id, _)| *id == d.id).map(|x| x.1).unwrap_or(Reach::Unknown);
+                    Self::phone_device_row(ui, &p, d, r, actions);
+                    ui.add_space(2.0);
+                }
+                // Room so the round button never covers the last device.
+                ui.add_space(80.0);
+            });
+            self.phone_fab(ui, actions);
+            return;
+        }
         let ctx = ui.ctx().clone();
         let extras: Vec<CardExtras> = list
             .iter()
@@ -2404,13 +2526,10 @@ impl RemoteRust {
                 self.start_tailscale_refresh();
             }
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Tailscale").font(theme::semi(24.0)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        page_header(ui, "Tailscale", |ui| {
                 if soft_button(ui, &format!("{}  Refresh", icons::REFRESH)).clicked() && self.ts_rx.is_none() {
                     self.start_tailscale_refresh();
                 }
-            });
         });
         ui.label(RichText::new("Devices on your tailnet. Add one to save it with its Tailscale address; RemoteRust prefers that address when it's set.").color(p.sub));
         ui.add_space(12.0);
@@ -2481,16 +2600,13 @@ impl RemoteRust {
 
     fn ui_keys(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let p = self.pal();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("SSH keys").font(theme::semi(24.0)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        page_header(ui, "SSH keys", |ui| {
                 if primary_button(ui, &format!("{}  Make a new key", icons::SPARKLE)).clicked() {
                     self.key_gen = Some(KeyGen { name: String::new(), error: None });
                 }
                 if soft_button(ui, &format!("{}  Import key", icons::PLUS)).clicked() {
                     self.key_import = Some(KeyImport { name: String::new(), pem: String::new(), passphrase: String::new(), error: None });
                 }
-            });
         });
         ui.label(RichText::new("Keys are stored inside the encrypted vault. Pick one in a device's SSH settings.").color(p.sub));
         ui.add_space(12.0);
@@ -2499,7 +2615,9 @@ impl RemoteRust {
         for k in &self.db.keys {
             card_frame(&p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                let phone = phone_layout(ui.ctx());
+                let lay = if phone { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) };
+                ui.with_layout(lay, |ui| {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(&k.name).font(theme::semi(14.5)));
                         let short: String = k.public_openssh.chars().take(70).collect();
@@ -2507,7 +2625,7 @@ impl RemoteRust {
                         let used = self.db.devices.iter().filter(|d| d.ssh_key == Some(k.id)).count();
                         ui.label(RichText::new(format!("Used by {used} device(s) · added {}", ago(k.created))).size(11.5).color(p.faint));
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.with_layout(if phone { Layout::left_to_right(Align::Center).with_main_wrap(true) } else { Layout::right_to_left(Align::Center) }, |ui| {
                         if soft_button(ui, "Remove").clicked() {
                             remove = Some(k.id);
                         }
@@ -2541,13 +2659,10 @@ impl RemoteRust {
 
     fn ui_snippets(&mut self, ui: &mut Ui) {
         let p = self.pal();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Snippets").font(theme::semi(24.0)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        page_header(ui, "Snippets", |ui| {
                 if primary_button(ui, &format!("{}  New snippet", icons::PLUS)).clicked() {
                     self.snippet_edit = Some(Snippet { id: Uuid::new_v4(), name: String::new(), command: String::new() });
                 }
-            });
         });
         ui.label(RichText::new("Commands you run often. Send one from the Snippets menu in any SSH tab.").color(p.sub));
         ui.add_space(12.0);
@@ -2777,6 +2892,9 @@ impl RemoteRust {
     // ------------------------------------------------------------ sessions view
 
     fn ui_session(&mut self, ui: &mut Ui, i: usize, actions: &mut Vec<Action>) {
+        if phone_layout(ui.ctx()) {
+            return self.ui_phone_session(ui, i, actions);
+        }
         let p = self.pal();
         let font = self.db.settings.terminal_font_size;
         let copy_on_select = self.db.settings.copy_on_select;
@@ -2995,13 +3113,61 @@ impl RemoteRust {
         let p = self.pal();
         let keys: Vec<(Uuid, String)> = self.db.keys.iter().map(|k| (k.id, k.name.clone())).collect();
         let groups = self.db.groups();
+        let phone = phone_layout(ctx);
+        let [_, safe_top, _, safe_bottom] = self.covered_points(ctx);
         let Some(ed) = &mut self.editor else { return };
         let mut save = false;
         let mut cancel = false;
+        let screen = ctx.content_rect();
         let modal = egui::Modal::new(egui::Id::new("editor"))
-            .backdrop_color(Color32::from_black_alpha(if p.dark { 185 } else { 120 }))
-            .frame(Frame::new().fill(p.card).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(20)).stroke(Stroke::new(1.0, p.line)))
+            .backdrop_color(if phone { p.window } else { Color32::from_black_alpha(if p.dark { 185 } else { 120 }) })
+            .frame(if phone {
+                // Phones: a full screen page, not a floating box.
+                Frame::new().fill(p.window).inner_margin(Margin { left: 16, right: 16, top: (safe_top + 8.0) as i8, bottom: (safe_bottom + 8.0).min(120.0) as i8 })
+            } else {
+                Frame::new().fill(p.card).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(20)).stroke(Stroke::new(1.0, p.line))
+            })
             .show(ctx, |ui| {
+                if phone {
+                    ui.set_width(screen.width() - 32.0);
+                    ui.set_height(screen.height() - safe_top - 16.0 - (safe_bottom + 8.0).min(120.0));
+                    let ok = !(ed.device.host.trim().is_empty() && ed.device.tailscale.trim().is_empty()) || crate::relay::clean_id(&ed.device.relay_id).is_some();
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new(icons::X).size(22.0)).frame(false).min_size(vec2(44.0, 44.0))).clicked() {
+                            cancel = true;
+                        }
+                        ui.label(RichText::new(if ed.is_new { "New device" } else { "Edit device" }).font(theme::semi(19.0)));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let sb = ui.add_enabled(ok, egui::Button::new(RichText::new("Save").color(Color32::WHITE).font(theme::semi(15.0))).fill(ACCENT).corner_radius(CornerRadius::same(12)).min_size(vec2(84.0, 42.0)));
+                            mark(ui.ctx(), "ed:save", sb.rect);
+                            if sb.clicked() {
+                                save = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    egui::ScrollArea::horizontal().id_salt("ed-tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (t, label) in [(EditorTab::Basics, "Basics"), (EditorTab::Ssh, "Terminal (SSH)"), (EditorTab::Desktop, "Remote desktop"), (EditorTab::Notes, "Notes")] {
+                                let on = ed.tab == t;
+                                let b = egui::Button::new(RichText::new(label).font(theme::semi(14.0)).color(if on { Color32::WHITE } else { p.text }))
+                                    .fill(if on { ACCENT2 } else { p.field })
+                                    .corner_radius(CornerRadius::same(20))
+                                    .min_size(vec2(0.0, 40.0));
+                                if ui.add(b).clicked() {
+                                    ed.tab = t;
+                                }
+                            }
+                        });
+                    });
+                    if matches!(ed.tab, EditorTab::Ssh | EditorTab::Desktop) {
+                        check(ui, &mut ed.show_pw, "Show passwords");
+                    }
+                    if !ok {
+                        ui.label(RichText::new("Add an address (or an ID) to save.").size(13.0).color(p.faint));
+                    }
+                    ui.separator();
+                } else {
                 ui.set_width(fit_width(ui, 560.0));
                 ui.horizontal(|ui| {
                     os_badge(ui, ed.device.os, 40.0);
@@ -3021,8 +3187,10 @@ impl RemoteRust {
                     });
                 });
                 ui.separator();
+                }
                 let d = &mut ed.device;
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                let max_h = if phone { ui.available_height() } else { 420.0 };
+                egui::ScrollArea::vertical().max_height(max_h).auto_shrink([!phone, !phone]).show(ui, |ui| {
                     // Leave room for the scroll bar so fields never run under it.
                     ui.set_max_width(ui.available_width() - 16.0);
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -3172,6 +3340,9 @@ impl RemoteRust {
                         }
                     }
                 });
+                if phone {
+                    return;
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     if d.name.trim().is_empty() && d.host.trim().is_empty() && d.tailscale.trim().is_empty() {
@@ -3341,9 +3512,7 @@ impl RemoteRust {
 
     fn ui_tunnels(&mut self, ui: &mut Ui) {
         let p = self.pal();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Port forwarding").font(theme::semi(24.0)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        page_header(ui, "Port forwarding", |ui| {
                 if primary_button(ui, &format!("{}  New tunnel", icons::PLUS)).clicked() {
                     if let Some(d) = self.db.devices.iter().find(|d| d.ssh_enabled) {
                         self.tunnel_edit = Some(TunnelEdit { device: d.id, tunnel: Tunnel::default(), is_new: true });
@@ -3351,7 +3520,6 @@ impl RemoteRust {
                         self.toast("Add a device with SSH first.", WARN);
                     }
                 }
-            });
         });
         ui.label(
             RichText::new("Reach a service on a device as if it ran on this PC, or browse through a device. Tunnels listen on this PC only (127.0.0.1), so others on your network can't use them.")
@@ -3894,6 +4062,15 @@ impl RemoteRust {
 
     /// Runs "Sign in with Cloudflare" one step at a time and shows where it is.
     fn cf_setup_ui(&mut self, ui: &mut Ui, p: &Palette) {
+        if cfg!(target_os = "android") {
+            // Setting up a relay runs Cloudflare's own tool, which needs a computer.
+            ui.label(
+                RichText::new("Making a relay needs a computer: press Sign in with Cloudflare in RemoteRust on your Windows or Linux PC, then type the relay address it shows into this phone.")
+                    .size(12.5)
+                    .color(p.sub),
+            );
+            return;
+        }
         use crate::cfsetup::{Failure, Progress};
         if let Some(cf) = &mut self.cf_setup {
             let mut end = None;
@@ -4396,46 +4573,7 @@ fn device_card(ui: &mut Ui, p: &Palette, d: &Device, reach: Reach, extras: &Card
     let menu_rect = egui::Rect::from_min_size(pos2(pic.right() - 36.0, pic.top() + 6.0), vec2(30.0, 26.0));
     painter.rect_filled(menu_rect, CornerRadius::same(13), Color32::from_black_alpha(150));
     let mut menu_ui = ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    menu_ui.menu_button(RichText::new(icons::MORE).size(17.0).color(Color32::WHITE), |ui| {
-        if ui.button(format!("{}  Edit", icons::PENCIL)).clicked() {
-            actions.push(Action::Edit(d.id));
-            ui.close();
-        }
-        if ui.button(format!("{}  {}", icons::STAR, if d.favorite { "Remove from favorites" } else { "Add to favorites" })).clicked() {
-            actions.push(Action::ToggleFavorite(d.id));
-            ui.close();
-        }
-        if d.ssh_enabled && ui.button(format!("{}  Browse files", icons::FOLDER)).clicked() {
-            actions.push(Action::OpenFiles(d.id));
-            ui.close();
-        }
-        if d.ssh_enabled && ui.button(format!("{}  Port forwarding", icons::PLUGS)).clicked() {
-            actions.push(Action::AddTunnel(d.id));
-            ui.close();
-        }
-        if ui.button(format!("{}  Duplicate", icons::STACK)).clicked() {
-            actions.push(Action::Duplicate(d.id));
-            ui.close();
-        }
-        if ui.button(format!("{}  Copy address", icons::COPY)).clicked() {
-            actions.push(Action::Copy(d.dial_address()));
-            ui.close();
-        }
-        if !d.username.is_empty() && ui.button(format!("{}  Copy ssh command", icons::TERMINAL)).clicked() {
-            let port = if d.ssh_port == 22 { String::new() } else { format!(" -p {}", d.ssh_port) };
-            actions.push(Action::Copy(format!("ssh {}@{}{port}", d.username, d.dial_address())));
-            ui.close();
-        }
-        if (!d.thumb.is_empty() || !d.preview.is_empty()) && ui.button(format!("{}  Clear preview", icons::TRASH)).clicked() {
-            actions.push(Action::ClearPreview(d.id));
-            ui.close();
-        }
-        ui.separator();
-        if ui.button(RichText::new(format!("{}  Delete", icons::TRASH)).color(BAD)).clicked() {
-            actions.push(Action::Delete(d.id));
-            ui.close();
-        }
-    });
+    menu_ui.menu_button(RichText::new(icons::MORE).size(17.0).color(Color32::WHITE), |ui| phone_ui::device_menu(ui, d, actions));
 
     if resp.double_clicked() {
         if d.rdp_enabled && (d.os.prefers_rdp() || !d.ssh_enabled) {

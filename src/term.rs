@@ -14,6 +14,8 @@ pub struct Terminal {
     drag_anchor: Option<(u16, u16)>,
     pub title: Option<String>,
     pub has_focus: bool,
+    /// Set to give the terminal the keyboard on the next frame (phones: the keyboard button).
+    pub want_focus: bool,
     wheel_accum: f32,
 }
 
@@ -23,6 +25,11 @@ pub struct TermOutput {
     /// New size in cells when the view size changed.
     pub resized: Option<(u16, u16)>,
     pub copied: Option<String>,
+    /// The terminal was tapped or clicked (phones open the keyboard then).
+    pub tapped: bool,
+    /// Where the terminal is on screen, and where its cursor is (for the on-screen keyboard).
+    pub rect: egui::Rect,
+    pub cursor: egui::Rect,
 }
 
 impl Terminal {
@@ -37,6 +44,7 @@ impl Terminal {
             drag_anchor: None,
             title: None,
             has_focus: false,
+            want_focus: false,
             wheel_accum: 0.0,
         }
     }
@@ -51,6 +59,16 @@ impl Terminal {
 
     pub fn clear_scrollback(&mut self) {
         self.parser.screen_mut().clear_scrollback();
+    }
+
+    /// Everything shown on the screen now, as text.
+    fn screen_text(&self) -> String {
+        let screen = self.parser.screen();
+        let mut lines: Vec<String> = (0..self.rows).map(|r| screen.contents_between(r, 0, r, self.cols).trim_end().to_string()).collect();
+        while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+            lines.pop();
+        }
+        lines.join("\n")
     }
 
     fn selected_text(&self) -> Option<String> {
@@ -70,6 +88,9 @@ impl Terminal {
             input: Vec::new(),
             resized: None,
             copied: None,
+            tapped: false,
+            rect: egui::Rect::NOTHING,
+            cursor: egui::Rect::NOTHING,
         };
         let font = FontId::new(font_size, egui::FontFamily::Monospace);
         let (cw, rh) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
@@ -92,8 +113,13 @@ impl Terminal {
             out.resized = Some((cols, rows));
         }
 
-        if response.clicked() || response.drag_started() {
+        // A finger drags to scroll; a mouse drags to select.
+        let touch = ui.input(|i| i.any_touches());
+        out.rect = rect;
+        out.tapped = response.clicked();
+        if response.clicked() || response.drag_started() || self.want_focus {
             response.request_focus();
+            self.want_focus = false;
         }
         let focused = response.has_focus();
         self.has_focus = focused;
@@ -118,14 +144,14 @@ impl Terminal {
         };
 
         // ---- mouse: selection, wheel, context menu ----
-        if response.drag_started() {
+        if response.drag_started() && !touch {
             if let Some(p) = response.interact_pointer_pos() {
                 let c = cell_at(p);
                 self.drag_anchor = Some(c);
                 self.selection = None;
             }
         }
-        if response.dragged() {
+        if response.dragged() && !touch {
             if let (Some(a), Some(p)) = (self.drag_anchor, response.interact_pointer_pos()) {
                 let b = cell_at(p);
                 let (s, mut e) = if (b.0, b.1) < (a.0, a.1) { (b, a) } else { (a, b) };
@@ -155,8 +181,8 @@ impl Terminal {
             self.selection = None;
         }
 
-        if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if response.hovered() || (touch && response.dragged()) {
+            let scroll = if touch && response.dragged() { response.drag_delta().y } else { ui.input(|i| i.smooth_scroll_delta.y) };
             if scroll.abs() > 0.0 {
                 self.wheel_accum += scroll / rh;
                 let lines = self.wheel_accum.trunc() as i32;
@@ -187,6 +213,10 @@ impl Terminal {
         response.context_menu(|ui| {
             if ui.add_enabled(selected.is_some(), egui::Button::new("Copy")).clicked() {
                 out.copied = selected.clone();
+                ui.close();
+            }
+            if ui.button("Copy screen").clicked() {
+                out.copied = Some(self.screen_text());
                 ui.close();
             }
             if ui.button("Paste").clicked() {
@@ -258,6 +288,7 @@ impl Terminal {
         painter.rect_filled(rect, 0.0, pal.bg);
         let screen = self.parser.screen();
         let (cur_r, cur_c) = screen.cursor_position();
+        out.cursor = egui::Rect::from_min_size(egui::pos2(inner.left() + cur_c as f32 * cw, inner.top() + cur_r as f32 * rh), egui::vec2(2.0, rh));
         let sel = self.selection;
         let in_sel = |r: u16, c: u16| -> bool {
             match sel {

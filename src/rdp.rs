@@ -74,6 +74,14 @@ pub struct RdpSession {
     started: Instant,
     /// When connecting by ID: the local port that leads through the relay (stops with the tab).
     pub bridge: Option<crate::relay::ClientBridge>,
+    /// Phones and tablets: typed text goes as characters (on-screen keyboards don't send
+    /// physical keys reliably) and two fingers scroll.
+    pub touch_mode: bool,
+    wheel_accum: f32,
+    /// Where the desktop is on screen (for the on-screen keyboard).
+    pub view_rect: Rect,
+    /// The desktop was tapped this frame.
+    pub tapped: bool,
 }
 
 const SHIFT_L: Scancode = Scancode::from_u8(false, 0x2A);
@@ -109,6 +117,10 @@ impl RdpSession {
             fb: Vec::new(),
             focused: false,
             grab_keys: true,
+            touch_mode: false,
+            wheel_accum: 0.0,
+            view_rect: Rect::NOTHING,
+            tapped: false,
             started: Instant::now(),
             bridge: None,
         }
@@ -140,6 +152,10 @@ impl RdpSession {
             fb: Vec::new(),
             focused: false,
             grab_keys: false,
+            touch_mode: false,
+            wheel_accum: 0.0,
+            view_rect: Rect::NOTHING,
+            tapped: false,
             started: Instant::now(),
             bridge: None,
         }
@@ -169,6 +185,10 @@ impl RdpSession {
             fb: Vec::new(),
             focused: false,
             grab_keys: false,
+            touch_mode: false,
+            wheel_accum: 0.0,
+            view_rect: Rect::NOTHING,
+            tapped: false,
             started: Instant::now(),
             bridge: None,
         }
@@ -220,6 +240,17 @@ impl RdpSession {
             Operation::KeyReleased(ALT_L),
             Operation::KeyReleased(CTRL_L),
         ]);
+    }
+
+    /// Press and let go of one key (phones: the extra keys row).
+    pub fn tap_key(&mut self, extended: bool, code: u8) {
+        let sc = Scancode::from_u8(extended, code);
+        self.send([Operation::KeyPressed(sc), Operation::KeyReleased(sc)]);
+    }
+
+    /// The Windows key (opens Start).
+    pub fn send_windows_key(&mut self) {
+        self.tap_key(true, 0x5B);
     }
 
     fn pump(&mut self, ctx: &egui::Context) {
@@ -397,6 +428,8 @@ impl RdpSession {
 
         let avail = ui.available_rect_before_wrap();
         let (rect, response) = ui.allocate_exact_size(avail.size(), Sense::click_and_drag());
+        self.view_rect = rect;
+        self.tapped = response.clicked();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(0x0C, 0x0C, 0x0F));
 
@@ -497,8 +530,23 @@ impl RdpSession {
                 ops.push(Operation::MouseButtonReleased(MouseButton::Right));
             }
         }
+        // Two fingers: scroll (and never press a button while doing it).
+        let two_fingers = self.touch_mode && ui.input(|i| i.multi_touch().map(|t| t.num_touches >= 2).unwrap_or(false));
+        if two_fingers {
+            let dy = ui.input(|i| i.multi_touch().map(|t| t.translation_delta.y).unwrap_or(0.0));
+            self.wheel_accum += dy * 4.0;
+            let units = self.wheel_accum.trunc();
+            if units.abs() >= 1.0 {
+                self.wheel_accum -= units;
+                ops.push(Operation::WheelRotations(WheelRotations { is_vertical: true, rotation_units: units.clamp(-3000.0, 3000.0) as i16 }));
+            }
+            if self.db.mouse_buttons_state().any() {
+                ops.push(Operation::MouseButtonReleased(MouseButton::Left));
+            }
+        }
         for ev in &events {
             match ev {
+                egui::Event::PointerButton { .. } if two_fingers => {}
                 egui::Event::PointerMoved(p) if hovering || focused => {
                     if let Some(pos) = to_remote(*p) {
                         ops.push(Operation::MouseMove(pos));
@@ -574,13 +622,21 @@ impl RdpSession {
                         }
                         self.mods = m;
                     }
+                    // On-screen keyboards: letters, digits and symbols come as text.
+                    egui::Event::Text(t) if self.touch_mode => {
+                        for ch in t.chars() {
+                            ops.push(Operation::UnicodeKeyPressed(ch));
+                            ops.push(Operation::UnicodeKeyReleased(ch));
+                        }
+                    }
+                    egui::Event::Key { key, .. } if self.touch_mode && makes_text(*key) => {}
                     egui::Event::Key {
                         key,
                         physical_key,
                         pressed,
                         ..
                     } => {
-                        let k = physical_key.unwrap_or(*key);
+                        let k = if self.touch_mode { *key } else { physical_key.unwrap_or(*key) };
                         if let Some(sc) = scancode(k) {
                             let code = sc.as_u16();
                             if *pressed {
@@ -660,6 +716,17 @@ impl RdpSession {
             }
         }
     }
+}
+
+/// Keys whose letter or symbol also arrives as text (so phones send them once, as text).
+fn makes_text(key: egui::Key) -> bool {
+    use egui::Key::*;
+    let name = key.name();
+    name.chars().count() == 1
+        || matches!(
+            key,
+            Space | Minus | Plus | Equals | Comma | Period | Slash | Backslash | Semicolon | Quote | OpenBracket | CloseBracket | Backtick | Colon | Pipe | Questionmark | Exclamationmark | OpenCurlyBracket | CloseCurlyBracket
+        )
 }
 
 fn tap(ops: &mut Vec<Operation>, sc: Scancode) {

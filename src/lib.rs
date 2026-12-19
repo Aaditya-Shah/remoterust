@@ -25,6 +25,57 @@ mod term;
 mod theme;
 mod vault;
 
+/// Hooks the Android launcher fills in, so the app can see what only the phone knows.
+pub mod platform {
+    use std::sync::OnceLock;
+
+    /// What the phone tells the app.
+    pub struct Hooks {
+        /// The visible part of the window in pixels (left, top, right, bottom) and the whole
+        /// window's size (width, height). It shrinks when the on-screen keyboard opens.
+        pub visible_rect: Box<dyn Fn() -> Option<([f32; 4], [f32; 2])> + Send + Sync>,
+        /// Opens a web address in the phone's browser.
+        pub open_url: Box<dyn Fn(&str) + Send + Sync>,
+        /// Shows (true) or hides (false) the on-screen keyboard.
+        pub keyboard: Box<dyn Fn(bool) + Send + Sync>,
+    }
+
+    static HOOKS: OnceLock<Hooks> = OnceLock::new();
+
+    /// Called once by the Android launcher.
+    pub fn set(hooks: Hooks) {
+        let _ = HOOKS.set(hooks);
+    }
+
+    /// Opens a web address with the phone's browser; false where there's no such hook.
+    pub(crate) fn open_url(url: &str) -> bool {
+        match HOOKS.get() {
+            Some(h) => {
+                (h.open_url)(url);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Shows or hides the phone's on-screen keyboard (nothing elsewhere).
+    pub(crate) fn keyboard(show: bool) {
+        if let Some(h) = HOOKS.get() {
+            (h.keyboard)(show);
+        }
+    }
+
+    /// How much of each edge (left, top, right, bottom) is covered, in pixels: the status bar,
+    /// the navigation bar and the on-screen keyboard.
+    pub(crate) fn covered_px() -> Option<[f32; 4]> {
+        let ([l, t, r, b], [w, h]) = (HOOKS.get()?.visible_rect)()?;
+        if r <= l || b <= t || w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some([l.max(0.0), t.max(0.0), (w - r).max(0.0), (h - b).max(0.0)])
+    }
+}
+
 /// The windowing library, re-exported so the Android launcher uses the same version.
 pub use eframe;
 
