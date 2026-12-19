@@ -2616,8 +2616,7 @@ impl RemoteRust {
             card_frame(&p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let phone = phone_layout(ui.ctx());
-                let lay = if phone { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) };
-                ui.with_layout(lay, |ui| {
+                let mut body = |ui: &mut Ui| {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(&k.name).font(theme::semi(14.5)));
                         let short: String = k.public_openssh.chars().take(70).collect();
@@ -2625,7 +2624,7 @@ impl RemoteRust {
                         let used = self.db.devices.iter().filter(|d| d.ssh_key == Some(k.id)).count();
                         ui.label(RichText::new(format!("Used by {used} device(s) · added {}", ago(k.created))).size(11.5).color(p.faint));
                     });
-                    ui.with_layout(if phone { Layout::left_to_right(Align::Center).with_main_wrap(true) } else { Layout::right_to_left(Align::Center) }, |ui| {
+                    let buttons = |ui: &mut Ui| {
                         if soft_button(ui, "Remove").clicked() {
                             remove = Some(k.id);
                         }
@@ -2635,8 +2634,18 @@ impl RemoteRust {
                         if soft_button(ui, &format!("{}  Put on a device", icons::UPLOAD)).on_hover_text("Adds this key to the device's list of allowed keys, so it can sign in without a password.").clicked() {
                             install = Some(k.id);
                         }
-                    });
-                });
+                    };
+                    if phone {
+                        ui.horizontal_wrapped(buttons);
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), buttons);
+                    }
+                };
+                if phone {
+                    body(ui);
+                } else {
+                    ui.horizontal(body);
+                }
             });
             ui.add_space(8.0);
         }
@@ -4206,19 +4215,19 @@ impl RemoteRust {
             }
             ui.add_space(10.0);
             field_row(ui, &p, "Their ID", |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut c.id).hint_text("123 456 789").font(egui::FontId::monospace(18.0)).desired_width(220.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut c.id).hint_text("123 456 789").font(egui::FontId::monospace(18.0)).desired_width(if phone_layout(ui.ctx()) { f32::INFINITY } else { 220.0 }));
                 if c.id.is_empty() && !r.has_focus() && nearby.is_empty() {
                     r.request_focus();
                 }
             });
             field_row(ui, &p, "User name", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(220.0));
+                ui.add(egui::TextEdit::singleline(&mut c.user).desired_width(if phone_layout(ui.ctx()) { f32::INFINITY } else { 220.0 }));
             });
             field_row(ui, &p, "Access code", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut c.code).password(true).hint_text("Shown on their Share this PC page").desired_width(220.0));
+                ui.add(egui::TextEdit::singleline(&mut c.code).password(true).hint_text("Shown on their Share this PC page").desired_width(if phone_layout(ui.ctx()) { f32::INFINITY } else { 220.0 }));
             });
             field_row(ui, &p, "Save as", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut c.name).hint_text("Name (optional)").desired_width(220.0));
+                ui.add(egui::TextEdit::singleline(&mut c.name).hint_text("Name (optional)").desired_width(if phone_layout(ui.ctx()) { f32::INFINITY } else { 220.0 }));
             });
             // Where the connection will go
             let id = crate::relay::clean_id(&c.id);

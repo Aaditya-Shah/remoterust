@@ -117,15 +117,28 @@ impl RemoteRust {
                         ui.label(RichText::new("Aaditya Shah").font(theme::semi(16.0)));
                         ui.label(RichText::new("Creator of RemoteRust").color(p.sub));
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if soft_button(ui, &format!("{}  GitHub", icons::CODE)).on_hover_text(GITHUB).clicked() {
-                            super::open_browser(GITHUB);
-                        }
-                        if soft_button(ui, &format!("{}  LinkedIn", icons::USER)).on_hover_text(LINKEDIN).clicked() {
+                    if !phone_layout(ui.ctx()) {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if soft_button(ui, &format!("{}  GitHub", icons::CODE)).on_hover_text(GITHUB).clicked() {
+                                super::open_browser(GITHUB);
+                            }
+                            if soft_button(ui, &format!("{}  LinkedIn", icons::USER)).on_hover_text(LINKEDIN).clicked() {
+                                super::open_browser(LINKEDIN);
+                            }
+                        });
+                    }
+                });
+                if phone_layout(ui.ctx()) {
+                    // Phones: the buttons on their own line, under the name.
+                    ui.horizontal(|ui| {
+                        if soft_button(ui, &format!("{}  LinkedIn", icons::USER)).clicked() {
                             super::open_browser(LINKEDIN);
                         }
+                        if soft_button(ui, &format!("{}  GitHub", icons::CODE)).clicked() {
+                            super::open_browser(GITHUB);
+                        }
                     });
-                });
+                }
             });
             }
             {
